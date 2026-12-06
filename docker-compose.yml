@@ -56,7 +56,7 @@ services:
   # A simulated SunSpec inverter, Modbus TCP on localhost:502, built from sunspec at go.mod's version
   sunspec:
     build:
-      context: https://github.com/Elojah/sunspec.git#v1.2.0
+      context: https://github.com/Elojah/sunspec.git#v2.0.0
       dockerfile: cmd/simulator/Dockerfile
     container_name: scheduler_sunspec
     hostname: sunspec

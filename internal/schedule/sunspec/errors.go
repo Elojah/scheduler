@@ -2,21 +2,6 @@ package sunspec
 
 import "strconv"
 
-// ParamsError refuses Params that do not decode: malformed JSON, an unknown field, or none.
-type ParamsError struct {
-	Err error
-}
-
-// Error implements error.
-func (e ParamsError) Error() string {
-	return "invalid sunspec params: " + e.Err.Error()
-}
-
-// Unwrap returns the decoder's error.
-func (e ParamsError) Unwrap() error {
-	return e.Err
-}
-
 // ModelNotFoundError is returned for a model the device at Address does not have.
 type ModelNotFoundError struct {
 	Address string
@@ -37,4 +22,26 @@ type PointNotFoundError struct {
 // Error implements error.
 func (e PointNotFoundError) Error() string {
 	return "model " + strconv.Itoa(int(e.Model)) + " has no point " + strconv.Quote(e.Point)
+}
+
+// PointValueError is returned for a value Point does not take, before any write: a string naming no symbol of an enum,
+// or a number that is not whole for an integer that is no measurement.
+type PointValueError struct {
+	Point string
+	Value string
+}
+
+// Error implements error.
+func (e PointValueError) Error() string {
+	return "point " + strconv.Quote(e.Point) + " does not take " + e.Value
+}
+
+// UnsupportedValueError refuses a point's value that is neither a JSON number nor a string.
+type UnsupportedValueError struct {
+	Value string
+}
+
+// Error implements error.
+func (e UnsupportedValueError) Error() string {
+	return "a point's value is a number or a string, not " + e.Value
 }

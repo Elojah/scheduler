@@ -8,8 +8,9 @@
 
 Runs an operation at each time of a recurrence rule, for schedules kept in SQLite and managed over MQTT v5. It glues
 [rrule](https://github.com/elojah/rrule), which expands RFC 5545 rules, and [alarm](https://github.com/elojah/alarm),
-which fires a func at each of their times, one alarm per schedule. A web UI manages them too, and shows their times
-on a calendar.
+which fires a func at each of their times, one alarm per schedule. An operation reads or writes a device: a SunSpec
+inverter, any Modbus device, or a MAVLink vehicle's parameters. A web UI manages the schedules too, and shows their
+times on a calendar.
 
 ```sh
 docker compose up -d mosquitto
@@ -37,7 +38,7 @@ mosquitto_rr -V 5 -t scheduler/v1/schedules/create -e replies/me \
 | --- | --- |
 | `id` | A UUIDv7, assigned by create: IDs sort by creation. |
 | `rule` | A recurrence set, as RFC 5545 writes it: a `DTSTART` line, then `RRULE`, `RDATE`, `EXDATE` or `EXRULE` lines. Kept as sent. |
-| `operation` | The key of a predefined operation: `noop`, which does nothing, or [`sunspec_read`](#operations). |
+| `operation` | The key of a predefined operation: `noop`, which does nothing, or one of the [operations](#operations) on a device: `sunspec_read`, `sunspec_write`, `modbus_read`, `modbus_write`, `mavlink_read`, `mavlink_write`. |
 | `options` | The alarm's tuning, and the operation's params. |
 | `enabled` | Whether the operation runs. |
 
@@ -53,28 +54,105 @@ Durations are Go's, such as `"250ms"` or `"1m30s"`.
 
 ## Operations
 
-`sunspec_read` reads points of a SunSpec device's model, over Modbus TCP, and logs them at info. At each time, it
-dials, discovers the device's models, reads the model, then closes the connection: none is held between times, since
-many inverters accept only one.
+Each connection, SunSpec, Modbus and MAVLink, has a read and a write operation, which takes its params from
+`options.params`: where the device is, and what to read or write. At each time, the operation dials the device, reads
+or writes, logs what it read or wrote at info, then closes the connection: none is held between times, since many
+devices accept only one.
+
+| Operation | Does |
+| --- | --- |
+| [`sunspec_read`](#sunspec) | Reads points of a SunSpec device's model, over Modbus TCP. |
+| [`sunspec_write`](#sunspec) | Sets points of a SunSpec device's model, over Modbus TCP. |
+| [`modbus_read`](#modbus) | Reads registers or bits of a Modbus device, over Modbus TCP. |
+| [`modbus_write`](#modbus) | Writes holding registers or coils of a Modbus device, over Modbus TCP. |
+| [`mavlink_read`](#mavlink) | Reads parameters of a MAVLink component, such as a vehicle's autopilot, over TCP or UDP. |
+| [`mavlink_write`](#mavlink) | Sets parameters of a MAVLink component, over TCP or UDP. |
+
+Params are checked as they are read, at each time: unknown fields, a device unreachable, or a register, point or
+parameter it lacks fail that time, which the scheduler logs at warn as `operation failed`, and the next time tries
+again.
+
+### SunSpec
+
+`sunspec_read` and `sunspec_write` reach a SunSpec device by [sunspec](https://github.com/elojah/sunspec): at each
+time, they discover the device's models, then read the model. A write then sets its points, in name order, and sends
+them in as few requests as they allow.
 
 ```json
 "params": {"address": "sunspec:502", "unit": 1, "model": 103, "points": ["W", "A", "PhVphA", "Hz", "WH", "St"]}
+"params": {"address": "sunspec:502", "unit": 1, "model": 123, "points": {"WMaxLimPct": 50, "WMaxLim_Ena": "ENABLED"}}
 ```
 
 | Param | Is |
 | --- | --- |
 | `address` | The device's host and port. |
 | `unit` | Its Modbus unit, `1` for most devices behind no gateway. |
-| `model` | The ID of the model to read, such as `103`, a three-phase inverter. |
-| `points` | The names of the model's points to read, all of them if left out. |
+| `model` | The ID of the model, such as `103`, a three-phase inverter, or `123`, its controls. |
+| `points` | Read: the names of the points to read, all of them if left out. Write: the value of each point to set. |
+
+A value to write is a number, a measurement in its units, which the point's scale factor scales, or an integer for an
+enum or a bitfield; or a string, the name of an enum's symbol, or text. A point that is not writable, or a value it
+cannot hold, fails the write before anything is sent.
 
 ```json
 {"level":"info","id":"01a182a2-21e7-78ad-bfdf-855a7ce36b0d","at":1793193200000,"address":"sunspec:502","model":103,
  "points":["W: 2501 W","A: 10.87 A","PhVphA: 230.1 V","Hz: 50 Hz","WH: 3058 Wh","St: MPPT"],"message":"read"}
 ```
 
-Params are checked as they are read, at each time: unknown fields, a device unreachable, or a model or point it lacks
-fail that time, which the scheduler logs at warn as `operation failed`, and the next time tries again.
+### Modbus
+
+`modbus_read` and `modbus_write` reach any Modbus device by [modbus](https://github.com/elojah/modbus), the tables
+named as its `modbus` command names them.
+
+```json
+"params": {"address": "plc:502", "unit": 1, "table": "input", "start": 0, "quantity": 2}
+"params": {"address": "plc:502", "unit": 1, "table": "coils", "start": 3, "values": [1, 0, 1]}
+```
+
+| Param | Is |
+| --- | --- |
+| `address` | The device's host and port. |
+| `unit` | Its Modbus unit, `1` for most devices behind no gateway. |
+| `table` | `holding`, the default, `input`, `coils` or `discrete`. A write takes `holding` or `coils` only. |
+| `start` | The address of the first register or bit, from 0, as on the wire: register "40001" of a datasheet counting from 1 is `40000`. |
+| `quantity` | Read: how many registers or bits to read, `1` by default. |
+| `values` | Write: the values to write from `start`, registers from 0 to 65535, coils 0 or 1. |
+| `multiple` | Write: one value goes with Write Single Register (0x06), or Coil (0x05), unless `true`, with Write Multiple Registers (0x10), or Coils (0x0F), as several always do. Devices disagree on which one value needs. |
+
+A read logs bits as 0 or 1:
+
+```json
+{"level":"info","id":"01a24baf-3608-7351-929c-56d32ae1f3f5","at":1796566105000,"address":"sunspec:502",
+ "table":"holding","start":40000,"values":[21365,28243],"message":"read"}
+```
+
+### MAVLink
+
+`mavlink_read` and `mavlink_write` read and set the parameters of a MAVLink component by
+[mavlink](https://github.com/elojah/mavlink), with its parameter protocol, as a ground station: system 255, component
+190. Each request waits 5 s at most.
+
+```json
+"params": {"address": "sitl:5760", "params": ["BATT_CAPACITY", "SYSID_THISMAV"]}
+"params": {"address": "sitl:5760", "params": {"BATT_CAPACITY": 5200}}
+```
+
+| Param | Is |
+| --- | --- |
+| `address` | The host and port to dial, such as SITL's or mavproxy's. |
+| `network` | `tcp`, the default, or `udp`, sending to `address` and reading what comes from it. |
+| `system`, `component` | The IDs of the component, `1` and `1` by default: the first vehicle's autopilot. |
+| `params` | Read: the names of the parameters to read, all of them if left out. Write: the value of each parameter to set. |
+| `types` | Write: the type of a parameter, such as `{"BATT_CAPACITY": "MAV_PARAM_TYPE_REAL32"}`. A parameter without one is read first, for the type the component gives it. |
+
+A write sets the parameters in name order, and fails at one the component echoes with another value than the one sent,
+as it does for one out of range. A value is sent as a float32, an integer cast to it, as ArduPilot reads it: PX4
+reads an integer's bytes, which the scheduler does not encode yet.
+
+```json
+{"level":"info","id":"01a24baf-3635-7183-b28b-ec856df5be63","at":1796566105000,"address":"sitl:5760","system":1,
+ "component":1,"params":["BATT_CAPACITY: 5200"],"message":"write"}
+```
 
 ## Simulation
 
@@ -92,7 +170,17 @@ curl -s localhost:8080/api/schedules/create -H 'Content-Type: application/json' 
 docker compose logs -f scheduler  # a read every 10 seconds
 ```
 
-`make run-simulator` runs it on localhost:1502 instead, at go.mod's version of sunspec.
+Any Modbus device reads the same way: `modbus_read` of 2 holding registers from 40000 reads the SunSpec marker,
+`"SunS"`, as `[21365, 28243]`. The simulator takes writes to the writable points of its models, of which the common
+model has one, `DA`, the device's address:
+
+```sh
+curl -s localhost:8080/api/schedules/create -H 'Content-Type: application/json' \
+  -d '{"rule":"DTSTART:20260101T000000Z\nRRULE:FREQ=MINUTELY","operation":"sunspec_write","options":{"params":{"address":"sunspec:502","unit":1,"model":1,"points":{"DA":7}}},"enabled":true}'
+```
+
+`make run-simulator` runs it on localhost:1502 instead, at go.mod's version of sunspec. Compose runs no MAVLink
+vehicle: point `mavlink_read` at ArduPilot's SITL, on TCP 5760, or at a vehicle's telemetry through mavproxy.
 
 ## MQTT API
 
@@ -121,7 +209,8 @@ A refused request gets `{"error": {"code": …, "message": …}}`:
 `cmd/web_client` serves the web UI, built from `cmd/client` (Vue 3, PrimeVue, FullCalendar), and an HTTP API that
 forwards to the scheduler over MQTT v5, as a client of the same broker. The UI lists the schedules, their rules in
 words and their next runs, creates, edits, enables and deletes them, and previews a rule's next times as it is typed.
-Its calendar shows the times of the enabled schedules, by day, week or month; a click on one edits its schedule.
+Its operations are picked from a list, which fills the params with an example of the operation's, or typed, for a key
+it does not list. Its calendar shows the times of the enabled schedules, by day, week or month; a click on one edits its schedule.
 
 ```sh
 docker compose up -d mosquitto
@@ -202,7 +291,9 @@ The web client reads `web_client [config.json]` the same way, `config/web_client
 | `internal/schedule` | The domain: `Schedule`, the `Store` and `Service` interfaces, their errors and mocks. |
 | `internal/schedule/service` | `service.S`, which rings an alarm per enabled schedule. |
 | `internal/schedule/sqlite` | The `Store`, on SQLite. |
-| `internal/schedule/sunspec` | `sunspec_read`, an operation on SunSpec devices, by [sunspec](https://github.com/elojah/sunspec). |
+| `internal/schedule/sunspec` | `sunspec_read` and `sunspec_write`, operations on SunSpec devices, by [sunspec](https://github.com/elojah/sunspec). |
+| `internal/schedule/modbus` | `modbus_read` and `modbus_write`, operations on Modbus devices, by [modbus](https://github.com/elojah/modbus). |
+| `internal/schedule/mavlink` | `mavlink_read` and `mavlink_write`, operations on MAVLink parameters, by [mavlink](https://github.com/elojah/mavlink). |
 | `pkg/` | Libraries with no knowledge of schedules: `config`, `http`, `log`, `mqtt`, `shutdown`, `sqlite`. |
 | `docker/` | The scheduler's and the web client's Dockerfiles, and the broker's conf, for `docker-compose.yml`. |
 

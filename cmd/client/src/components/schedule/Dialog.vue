@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import Dialog from 'primevue/dialog'
 import Button from 'primevue/button'
 import InputText from 'primevue/inputtext'
+import Select from 'primevue/select'
 import Textarea from 'primevue/textarea'
 import ToggleSwitch from 'primevue/toggleswitch'
 import Menu from 'primevue/menu'
@@ -10,6 +11,7 @@ import { useScheduleStore } from '@/stores/schedule'
 import { useFail } from '@/composables/useFail'
 import { describe, presets } from '@/utils/rule'
 import { formatTime } from '@/utils/date'
+import { example, findOperation, operationGroups } from '@/utils/operation'
 import type { Options } from '@/types/schedule'
 
 const store = useScheduleStore()
@@ -32,6 +34,8 @@ const enabled = ref(true)
 const options = ref<Durations>({ max_delay: '', coalesce: '', spin: '', poll: '' })
 const params = ref('')
 const paramsError = ref('')
+// filled is the example params were last filled with, so that picking another operation replaces it, untouched.
+const filled = ref('')
 const advanced = ref(false)
 const saving = ref(false)
 
@@ -53,9 +57,24 @@ watch(
     options.value = { max_delay: o.max_delay ?? '', coalesce: o.coalesce ?? '', spin: o.spin ?? '', poll: o.poll ?? '' }
     params.value = o.params === undefined ? '' : JSON.stringify(o.params, null, 2)
     paramsError.value = ''
-    advanced.value = Object.values(options.value).some((v) => v) || !!params.value
+    filled.value = ''
+    advanced.value = Object.values(options.value).some((v) => v)
   }
 )
+
+// An operation picked, or typed, fills params with its example, unless they hold others.
+const picked = () => {
+  if (params.value.trim() && params.value !== filled.value) {
+    return
+  }
+  params.value = filled.value = example(operation.value.trim())
+  paramsError.value = ''
+}
+
+// current is the operation listed under the key in the form, if any.
+const current = computed(() => findOperation(operation.value.trim()))
+// Params are shown but for an operation listed as taking none, while they hold nothing.
+const showParams = computed(() => !!params.value.trim() || !current.value || !!current.value.example)
 
 // The next times of the rule, previewed as it is typed, or why the scheduler would refuse it.
 const times = ref<string[]>([])
@@ -96,7 +115,6 @@ const submit = async () => {
       o.params = JSON.parse(params.value)
     } catch (e) {
       paramsError.value = `Not JSON: ${e instanceof Error ? e.message : e}`
-      advanced.value = true
       return
     }
   }
@@ -128,7 +146,25 @@ const submit = async () => {
       <div class="flex items-end gap-6">
         <div class="flex flex-col gap-2 grow">
           <label for="operation" class="font-medium">Operation</label>
-          <InputText id="operation" v-model="operation" fluid />
+          <Select
+            v-model="operation"
+            inputId="operation"
+            :options="operationGroups"
+            optionLabel="key"
+            optionValue="key"
+            optionGroupLabel="label"
+            optionGroupChildren="items"
+            editable
+            fluid
+            @change="picked"
+          >
+            <template #option="{ option }">
+              <div class="flex w-full items-baseline justify-between gap-4">
+                <span class="font-mono text-sm">{{ option.key }}</span>
+                <small class="text-muted-color">{{ option.label }}</small>
+              </div>
+            </template>
+          </Select>
         </div>
         <div class="flex items-center gap-2 h-10">
           <ToggleSwitch v-model="enabled" inputId="enabled" />
@@ -151,6 +187,13 @@ const submit = async () => {
         </small>
       </div>
 
+      <div v-if="showParams" class="flex flex-col gap-2">
+        <label for="params" class="font-medium">Params</label>
+        <Textarea id="params" v-model="params" rows="2" autoResize spellcheck="false" class="font-mono text-sm" fluid :invalid="!!paramsError" />
+        <small v-if="paramsError" class="text-red-500">{{ paramsError }}</small>
+        <small v-else class="text-muted-color">{{ current?.help ?? 'JSON, handed to the operation as is.' }}</small>
+      </div>
+
       <div class="flex flex-col gap-4">
         <Button
           type="button"
@@ -168,12 +211,6 @@ const submit = async () => {
             <label :for="d.key" class="font-medium">{{ d.label }}</label>
             <InputText :id="d.key" v-model="options[d.key]" :placeholder="d.placeholder" fluid />
             <small class="text-muted-color">{{ d.help }}</small>
-          </div>
-          <div class="flex flex-col gap-2 sm:col-span-2">
-            <label for="params" class="font-medium">Params</label>
-            <Textarea id="params" v-model="params" rows="2" autoResize spellcheck="false" class="font-mono text-sm" fluid :invalid="!!paramsError" />
-            <small v-if="paramsError" class="text-red-500">{{ paramsError }}</small>
-            <small v-else class="text-muted-color">JSON, handed to the operation as is.</small>
           </div>
         </div>
       </div>

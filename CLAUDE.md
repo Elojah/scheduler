@@ -1,7 +1,8 @@
 # CLAUDE.md
 
 `github.com/elojah/scheduler`, a service gluing `../rrule` and `../alarm`: Schedules kept in SQLite, an alarm per
-enabled one running its operation, such as reading a `../sunspec` device, CRUD over MQTT v5, and a web UI over it. Go
+enabled one running its operation, reading or writing a `../sunspec`, `../modbus` or `../mavlink` device, CRUD over
+MQTT v5, and a web UI over it. Go
 1.26.1. Laid out and run as `../trax`, its client stripped down. Behaviour is in godoc and the README, plans in TODO.md.
 
 ## Layout
@@ -17,16 +18,22 @@ enabled one running its operation, such as reading a `../sunspec` device, CRUD o
   Tailwind 4 (its Vite plugin, no config file), FullCalendar 7, one Pinia store (`stores/schedule.ts`), which holds
   the dialog's state too (`editor`), opened from the header, the table or a calendar event. No router (two `Tabs`),
   auth, i18n, protobuf, pino, zod or eslint. `components/schedule/{Table,Dialog,Calendar}.vue`,
-  `utils/{api,rule,date}.ts`. `index.css` orders the CSS layers, PrimeVue's under Tailwind's utilities, and maps
+  `utils/{api,rule,date,operation}.ts`, the last listing the operations, by connection, with an example of their params,
+  for the dialog's editable `Select`. `index.css` orders the CSS layers, PrimeVue's under Tailwind's utilities, and maps
   FullCalendar's classic palette onto PrimeVue's tokens. The calendar's toolbar is PrimeVue's, driven by FullCalendar's
   `useCalendarController`. Prettier is trax's. `public/logo.svg` is a copy of `assets/logo.svg`.
 - `internal/schedule/`: the domain. `Schedule`, `Options`, `Duration`, `Parse` (validation), the `Store` and `Service`
-  interfaces, `Operation`/`Operations`/`Blank`, the typed errors, and their moq mocks (`*_moq.go`, generated and
-  committed).
+  interfaces, `Operation`/`Operations`/`Blank`, `DecodeParams` (an operation's strict decoding, into defaults set
+  before, returning a `ParamsError`), the typed errors, and their moq mocks (`*_moq.go`, generated and committed).
 - `internal/schedule/service/`: `service.S` (the Service) and `runner.go` (an alarm per schedule).
 - `internal/schedule/sqlite/`: the `Store`, embedding a `pkg/sqlite.Service`, schema in `schema.sql`.
-- `internal/schedule/sunspec/`: `Read`, the `sunspec_read` Operation (wired in `cmd/scheduler/main.go`), decoding its
-  `Params` strictly at each time, and `ReadPoints`, which dials, `Discover`s and reads, closing the connection after.
+- `internal/schedule/{sunspec,modbus,mavlink}/`: one package per connection, each named as the library it imports,
+  with `Read` and `Write`, the `<connection>_read` and `_write` Operations (wired in `cmd/scheduler/main.go`), which
+  decode `ReadParams` or `WriteParams` at each time, then call the exported function doing the work, which dials and
+  closes the connection once done: sunspec's `ReadPoints` and `WritePoints` (`Discover`, the model read, then set and
+  `Write`), modbus's `ReadValues` and `WriteValues` (`Table` by the modbus CLI's names), mavlink's `ReadParameters`
+  and `WriteParameters` (`Link`, embedded in both params, and `ParamType` by MAV_PARAM_TYPE's names). A write's own
+  checks, a value, table or type it cannot take, run before any request.
 - `pkg/`: libraries with no knowledge of schedules. `config` (cleanenv), `log` (zerolog), `shutdown` (Closers),
   `sqlite` (modernc.org/sqlite, pure Go, so that `CGO_ENABLED=0` builds), `http` (a `net/http` server as a part,
   imported as `thttp`), and `mqtt` (request/response over paho.golang's autopaho: `Service` serves, `Client`
@@ -34,7 +41,8 @@ enabled one running its operation, such as reading a `../sunspec` device, CRUD o
 - `docker/`: `scheduler/Dockerfile` (cross-compiling builder, `scratch` runner as uid 65532, the database in `/data`),
   `web_client/Dockerfile` (node builds the client, then the same) and `mosquitto/mosquitto.conf`, for
   `docker-compose.yml`, which mounts `config/{scheduler,web_client}/docker.json`. Its `sunspec` service, on port 502,
-  is `../sunspec`'s `cmd/simulator`, built from a Git URL at a tag: bump it with go.mod's sunspec.
+  is `../sunspec`'s `cmd/simulator` (v2), built from a Git URL at a tag: bump it with go.mod's sunspec. No MAVLink
+  vehicle runs in it: `../mavlink` has no command yet.
 - Imports go `cmd` → `internal`, `pkg`. `pkg` never imports `internal`.
 
 ## Commands
@@ -72,7 +80,8 @@ Lint (`.golangci.yml`, alarm's) is `default: all` minus a disable list, tests in
   `timeout` (504, `mqtt.TimeoutError`). A forwarded reply passes through as is, its status from its `error.code`.
 - Versions held back: `primevue` 4, `@primeuix/themes` 2 and `primeicons` 7, their next majors being under PrimeTek's
   commercial license, which wants a key; `typescript` 6, as vue-tsc needs the JS API that 7 has not;
-  `modernc.org/libc` at the version `modernc.org/sqlite`'s go.mod requires.
+  `modernc.org/libc` at the version `modernc.org/sqlite`'s go.mod requires; `github.com/elojah/mavlink` at a
+  pseudo-version until it is tagged.
 
 ## Invariants
 
@@ -122,7 +131,10 @@ Lint (`.golangci.yml`, alarm's) is `default: all` minus a disable list, tests in
   meanwhile): `TestUpdate_Reset` against `TestUpdate_Options`. `holder.Spin` never ends in a bubble: no test spins.
 - `cmd/web_client` tests `routes()` with `httptest` and a `fake` requester, a func: no broker.
 - `cmd/client` has no tests: CI runs prettier, `vue-tsc` and `vite build`.
-- `internal/schedule/sunspec` serves a `simulator.Simulator` with `modbus.Serve` on `127.0.0.1:0`, on the real clock.
+- The connections' tests serve a device on `127.0.0.1:0`, on the real clock: `internal/schedule/sunspec` a
+  `simulator.Simulator` (models 1, 103 and 123, the last writable) and `internal/schedule/modbus` a `modbus.Memory`,
+  both with `modbus.Serve`; `internal/schedule/mavlink` a `vehicle.Vehicle`, one connection at a time, and `stubborn`,
+  a `mavlink.Conn` echoing each PARAM_SET with the old value, for `NotTakenError`.
 - `sqlite`, `pkg/mqtt` and `cmd/scheduler` run on the real clock. SQLite runs in `t.TempDir()`. mochi-mqtt runs in
   process on `127.0.0.1:0`, with `await` polling its subscriptions until the Service subscribed. `cmd/scheduler`
   calls `handler.serve` directly, with no broker, and uses `schedule.ServiceMock` for `internal`.

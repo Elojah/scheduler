@@ -1,7 +1,9 @@
 package schedule
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"time"
 )
 
@@ -18,4 +20,16 @@ func Blank() Operations {
 	return Operations{
 		"noop": func(context.Context, Schedule, time.Time) error { return nil },
 	}
+}
+
+// DecodeParams decodes params into v as the API decodes a request: strictly, an unknown field refused. A field params
+// lacks keeps what v held, its default. It returns a ParamsError for params that do not decode, none included.
+func DecodeParams(params json.RawMessage, v any) error {
+	d := json.NewDecoder(bytes.NewReader(params))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return ParamsError{Err: err}
+	}
+
+	return nil
 }

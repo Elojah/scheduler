@@ -9,10 +9,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/elojah/sunspec"
-	"github.com/elojah/sunspec/modbus"
-	"github.com/elojah/sunspec/model"
-	"github.com/elojah/sunspec/simulator"
+	"github.com/elojah/sunspec/v2"
+	"github.com/elojah/modbus"
+	"github.com/elojah/sunspec/v2/model"
+	"github.com/elojah/sunspec/v2/simulator"
 	"github.com/rs/zerolog"
 
 	"github.com/elojah/scheduler/internal/schedule"
@@ -28,7 +28,7 @@ func TestMain(m *testing.M) {
 func TestReadPoints(t *testing.T) {
 	t.Parallel()
 
-	points, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.Params{
+	points, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.ReadParams{
 		Address: serve(t),
 		Unit:    1,
 		Model:   103,
@@ -52,7 +52,7 @@ func TestReadPoints(t *testing.T) {
 func TestReadPoints_All(t *testing.T) {
 	t.Parallel()
 
-	points, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.Params{Address: serve(t), Unit: 1, Model: 103})
+	points, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.ReadParams{Address: serve(t), Unit: 1, Model: 103})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestReadPoints_All(t *testing.T) {
 func TestReadPoints_UnknownModel(t *testing.T) {
 	t.Parallel()
 
-	_, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.Params{Address: serve(t), Unit: 1, Model: 160})
+	_, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.ReadParams{Address: serve(t), Unit: 1, Model: 160})
 	var notFound schedulesunspec.ModelNotFoundError
 	if !errors.As(err, &notFound) || notFound.Model != 160 {
 		t.Errorf("err = %v, want a ModelNotFoundError of 160", err)
@@ -76,7 +76,7 @@ func TestReadPoints_UnknownModel(t *testing.T) {
 func TestReadPoints_UnknownPoint(t *testing.T) {
 	t.Parallel()
 
-	_, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.Params{
+	_, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.ReadParams{
 		Address: serve(t),
 		Unit:    1,
 		Model:   103,
@@ -100,7 +100,7 @@ func TestReadPoints_Unreachable(t *testing.T) {
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.Params{Address: address, Unit: 1, Model: 103}); err == nil {
+	if _, err := schedulesunspec.ReadPoints(t.Context(), schedulesunspec.ReadParams{Address: address, Unit: 1, Model: 103}); err == nil {
 		t.Error("err = nil, want one")
 	}
 }
@@ -109,7 +109,7 @@ func TestReadPoints_Unreachable(t *testing.T) {
 func TestRead(t *testing.T) {
 	t.Parallel()
 
-	params, err := json.Marshal(schedulesunspec.Params{Address: serve(t), Unit: 1, Model: 103, Points: []string{"W"}})
+	params, err := json.Marshal(schedulesunspec.ReadParams{Address: serve(t), Unit: 1, Model: 103, Points: []string{"W"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,14 +125,15 @@ func TestRead_Params(t *testing.T) {
 
 	for _, params := range []string{``, `{"host": "localhost:502"}`, `{"unit": 256}`} {
 		s := schedule.Schedule{Operation: "sunspec_read", Options: schedule.Options{Params: json.RawMessage(params)}}
-		var invalid schedulesunspec.ParamsError
+		var invalid schedule.ParamsError
 		if err := schedulesunspec.Read(t.Context(), s, time.Now()); !errors.As(err, &invalid) {
 			t.Errorf("params %q: err = %v, want a ParamsError", params, err)
 		}
 	}
 }
 
-// serve serves an inverter producing 4.2 kW, in MPPT, over Modbus TCP until the test ends, and returns its address.
+// serve serves an inverter producing 4.2 kW, in MPPT, with its controls, over Modbus TCP until the test ends, and
+// returns its address.
 func serve(t *testing.T) string {
 	t.Helper()
 
@@ -146,7 +147,11 @@ func serve(t *testing.T) string {
 			t.Fatal(err)
 		}
 	}
-	sim, err := simulator.New(40000, newModel(t, 1), inverter)
+	controls := newModel(t, 123)
+	if err := controls.Point("WMaxLimPct_SF").SetInt(0); err != nil {
+		t.Fatal(err)
+	}
+	sim, err := simulator.New(40000, newModel(t, 1), inverter, controls)
 	if err != nil {
 		t.Fatal(err)
 	}

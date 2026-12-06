@@ -48,6 +48,22 @@ func (e InvalidParamsError) Error() string {
 	return "params are not JSON"
 }
 
+// ParamsError is returned by an Operation for Params that do not decode into what it takes: malformed JSON, an
+// unknown field, a value out of range, or none.
+type ParamsError struct {
+	Err error
+}
+
+// Error implements error.
+func (e ParamsError) Error() string {
+	return "invalid params: " + e.Err.Error()
+}
+
+// Unwrap returns the decoder's error.
+func (e ParamsError) Unwrap() error {
+	return e.Err
+}
+
 // NotFoundError is returned for an ID the Store does not hold.
 type NotFoundError struct {
 	ID uuid.UUID

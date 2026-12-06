@@ -5,8 +5,10 @@ go 1.26.1
 require (
 	github.com/eclipse/paho.golang v0.23.0
 	github.com/elojah/alarm v0.2.0
+	github.com/elojah/mavlink v0.0.0-20261206132227-c6389b2beed8
+	github.com/elojah/modbus v1.0.0
 	github.com/elojah/rrule v0.1.0
-	github.com/elojah/sunspec v1.2.0
+	github.com/elojah/sunspec/v2 v2.0.0
 	github.com/google/uuid v1.6.0
 	github.com/ilyakaznacheev/cleanenv v1.5.0
 	github.com/mochi-mqtt/server/v2 v2.7.9

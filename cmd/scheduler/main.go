@@ -26,6 +26,8 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/elojah/scheduler/internal/schedule"
+	schedulemavlink "github.com/elojah/scheduler/internal/schedule/mavlink"
+	schedulemodbus "github.com/elojah/scheduler/internal/schedule/modbus"
 	"github.com/elojah/scheduler/internal/schedule/service"
 	schedulesqlite "github.com/elojah/scheduler/internal/schedule/sqlite"
 	schedulesunspec "github.com/elojah/scheduler/internal/schedule/sunspec"
@@ -92,6 +94,11 @@ func run(prog string, filename string) error {
 
 	operations := schedule.Blank()
 	operations["sunspec_read"] = schedulesunspec.Read
+	operations["sunspec_write"] = schedulesunspec.Write
+	operations["modbus_read"] = schedulemodbus.Read
+	operations["modbus_write"] = schedulemodbus.Write
+	operations["mavlink_read"] = schedulemavlink.Read
+	operations["mavlink_write"] = schedulemavlink.Write
 	scheduleService := &service.S{Store: store, Operations: operations}
 	if err := scheduleService.Dial(ctx); err != nil {
 		return fail(fmt.Errorf("dial schedule service: %w", err))

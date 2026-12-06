@@ -75,7 +75,7 @@ run-web_client: ## Run the web UI with CONFIG_WEB (config/web_client/local.json)
 .PHONY: run-simulator
 # go.mod's sunspec, as docker-compose.yml's tag should be.
 run-simulator: ## Run sunspec's simulated inverter on localhost:1502, a day every 10 minutes
-	$Q $(GO) run github.com/elojah/sunspec/cmd/simulator -address localhost:1502 -day 10m
+	$Q $(GO) run github.com/elojah/sunspec/v2/cmd/simulator -address localhost:1502 -day 10m
 
 # Generate (mocks)
 .PHONY: generate

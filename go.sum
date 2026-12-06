@@ -9,10 +9,14 @@ github.com/eclipse/paho.golang v0.23.0 h1:KHgl2wz6EJo7cMBmkuhpt7C576vP+kpPv7jjvS
 github.com/eclipse/paho.golang v0.23.0/go.mod h1:nQRhTkoZv8EAiNs5UU0/WdQIx2NrnWUpL9nsGJTQN04=
 github.com/elojah/alarm v0.2.0 h1:DZx6RajiQcBWJ1i++ZrbzrGkFlAyfM2TnoiePpg+iVk=
 github.com/elojah/alarm v0.2.0/go.mod h1:s235/uEEa83qJT199PRx/26oFr5S/MWfs8quVWS7X5U=
+github.com/elojah/mavlink v0.0.0-20261206132227-c6389b2beed8 h1:qeNl3C930dpq3hWP3EeoWUsxVumG0SG6Jc1jcoSmknU=
+github.com/elojah/mavlink v0.0.0-20261206132227-c6389b2beed8/go.mod h1:pfjLo4DHd7I7Szh4Esgre7eYkPWTsrlCSy/TfmbZr34=
+github.com/elojah/modbus v1.0.0 h1:PYnc4gY+orvMUvel8D/S8tdqFLTQRYstbcGsjk6uWps=
+github.com/elojah/modbus v1.0.0/go.mod h1:z4OewTIRHFWl2L82CkStJ+lIxYUW9L2tWL8XjgPAy3I=
 github.com/elojah/rrule v0.1.0 h1:2wOxkg6NlnXjsBR0u3PSFQOaN4lYVHIhxowdph9n1Uw=
 github.com/elojah/rrule v0.1.0/go.mod h1:kU08p77j+3UCUNiKInjFWRs8i5AvHYFO+bUTSscG5wA=
-github.com/elojah/sunspec v1.2.0 h1:9XxRDgoyVf3rMw+LmnrxCkzMPXyY/4CmkoQTn0J+xHU=
-github.com/elojah/sunspec v1.2.0/go.mod h1:lrZ0ldk0YOib2tMRaaVLvIaO3yQhRwvzvGpQDaG1Hq8=
+github.com/elojah/sunspec/v2 v2.0.0 h1:LjSZS5jMUEiWqmBE9g1Opa5BHZNMpTklde4eMlr8PNw=
+github.com/elojah/sunspec/v2 v2.0.0/go.mod h1:/gCj2RckOrdKtFt/qFqNBQM9tCmaXxD9LSYj497BI3Q=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 github.com/google/pprof v0.0.0-20261016150608-1facf8f91b50 h1:PlNWJRxu5APSV0pWqfIsZ0qt9OOGHSWfZQ4zvx+WgWs=
