@@ -1,3 +1,6 @@
+# The token is the container's environment, never the image's.
+.env
+
 # Build output and local databases
 bin/
 **/node_modules/
@@ -6,9 +9,7 @@ cmd/client/dist/
 *.db-shm
 *.db-wal
 
-# Not needed by the build: configs are mounted
 .claude/
+.git/
 .github/
 assets/
-config/
-docker/

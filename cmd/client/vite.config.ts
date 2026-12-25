@@ -11,7 +11,7 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./src', import.meta.url))
     }
   },
-  // npm run dev serves the client, and the API is web_client's: make run-web_client.
+  // npm run dev serves the client, and the API is the scheduler's: make run.
   server: {
     proxy: {
       '/api': 'http://localhost:8080'

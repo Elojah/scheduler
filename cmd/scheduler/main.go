@@ -1,119 +1,86 @@
-// Command scheduler keeps schedules in a SQLite database, runs the operation of each enabled one at each time of its
-// rule, and serves them over MQTT v5 until SIGHUP, SIGINT or SIGTERM. Its config is read from the JSON file its first
-// argument names, if any, then from the environment.
+// Command scheduler scrapes France's day-ahead prices, load forecast, and wind and solar forecasts from ENTSO-E, keeps
+// them in a SQLite database, and serves a dashboard of them until SIGINT or SIGTERM. Its config is its environment:
 //
-// A request is a PUBLISH on <prefix>/schedules/<op>, op being create, get, list, update or delete, with a JSON
-// payload, and its reply goes to the request's Response Topic with its Correlation Data.
-//
-//	scheduler/v1/schedules/create  {"rule": …, "operation": …, "options": {…}, "enabled": true}  → {"schedule": {…}}
-//	scheduler/v1/schedules/get     {"id": …}                                                     → {"schedule": {…}}
-//	scheduler/v1/schedules/list    {}                                                            → {"schedules": […]}
-//	scheduler/v1/schedules/update  {"id": …, "rule": …, "operation": …, …}                       → {"schedule": {…}}
-//	scheduler/v1/schedules/delete  {"id": …}                                                     → {}
-//
-// A refused request gets {"error": {"code": …, "message": …}}, code being invalid, not_found or internal. A request
-// without a Response Topic is handled, but gets no reply.
+//	ENTSOE_TOKEN  ENTSO-E's security token, required
+//	RULE          when to scrape, an RRULE in Europe/Paris: FREQ=MINUTELY;INTERVAL=30
+//	ADDRESS       what to listen on: localhost:8080
+//	DATABASE      the database's file, created if need be: scheduler.db
+//	STATIC        the built client's directory: cmd/client/dist
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
-	_ "time/tzdata" // TZIDs resolve on a gateway without a zoneinfo database
+	_ "time/tzdata" // Europe/Paris in a scratch image
 
-	"github.com/rs/zerolog/log"
-
-	"github.com/elojah/scheduler/internal/schedule"
-	schedulemavlink "github.com/elojah/scheduler/internal/schedule/mavlink"
-	schedulemodbus "github.com/elojah/scheduler/internal/schedule/modbus"
-	"github.com/elojah/scheduler/internal/schedule/service"
-	schedulesqlite "github.com/elojah/scheduler/internal/schedule/sqlite"
-	schedulesunspec "github.com/elojah/scheduler/internal/schedule/sunspec"
-	tlog "github.com/elojah/scheduler/pkg/log"
-	"github.com/elojah/scheduler/pkg/mqtt"
-	"github.com/elojah/scheduler/pkg/shutdown"
-	"github.com/elojah/scheduler/pkg/sqlite"
+	"github.com/elojah/scraper/entsoe"
 )
 
-const (
-	// initTO bounds the init phase: config, database, alarms and connection.
-	initTO = 30 * time.Second
-	// closeTO is how long the operations under way get once signalled, before their ctx is cancelled.
-	closeTO = 5 * time.Second
-)
+// closeTO is how long the requests and fetches under way get once signalled.
+const closeTO = 5 * time.Second
 
-// version is set at build: -ldflags '-X main.version=…'.
-var version string
+var errNoToken = errors.New("ENTSOE_TOKEN is not set")
 
 func main() {
-	var filename string
-	if len(os.Args) >= 2 {
-		filename = os.Args[1]
-	}
-	if err := run(os.Args[0], filename); err != nil {
-		log.Error().Err(err).Msg("scheduler stopped")
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx)
+	stop()
+	if err != nil {
+		slog.Error("scheduler stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-// run dials the scheduler's parts and serves until signalled.
-func run(prog string, filename string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), initTO)
+// run scrapes and serves until ctx is done.
+func run(ctx context.Context) error {
+	token := os.Getenv("ENTSOE_TOKEN")
+	if token == "" {
+		return errNoToken
+	}
+	paris, err := time.LoadLocation("Europe/Paris")
+	if err != nil {
+		return err
+	}
+
+	st, err := open(ctx, cmp.Or(os.Getenv("DATABASE"), "scheduler.db"))
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	l, err := new(net.ListenConfig).Listen(ctx, "tcp", cmp.Or(os.Getenv("ADDRESS"), "localhost:8080"))
+	if err != nil {
+		return err
+	}
+	static := os.DirFS(cmp.Or(os.Getenv("STATIC"), "cmd/client/dist"))
+	srv := &http.Server{Handler: routes(st, paris, static), ReadHeaderTimeout: closeTO}
+	defer func() { _ = srv.Close() }()
+
+	s, err := scrape(ctx, st, sources(entsoe.New(token)), cmp.Or(os.Getenv("RULE"), "FREQ=MINUTELY;INTERVAL=30"), paris)
+	if err != nil {
+		return err
+	}
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(l) }()
+	slog.Info("scheduler up", "address", l.Addr().String()) //nolint:gosec // slog quotes it
+
+	select {
+	case err = <-failed:
+	case <-ctx.Done():
+	}
+
+	// The database closes last, once nothing uses it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), closeTO)
 	defer cancel()
 
-	cfg := config{}
-	if err := cfg.Populate(filename); err != nil {
-		return fmt.Errorf("read config: %w", err)
-	}
-
-	var cs shutdown.Closers
-	// fail closes what was dialed, err being why the rest was not.
-	fail := func(err error) error {
-		return errors.Join(err, cs.Close(ctx))
-	}
-
-	logs := tlog.Service{}
-	if err := logs.Dial(ctx, cfg.Log); err != nil {
-		return fmt.Errorf("dial log: %w", err)
-	}
-	cs = append(cs, &logs)
-	log.Logger = logs.With().Str("version", version).Str("exe", prog).Logger()
-
-	sqlites := sqlite.Service{}
-	if err := sqlites.Dial(ctx, cfg.SQLite); err != nil {
-		return fail(fmt.Errorf("dial sqlite: %w", err))
-	}
-	cs = append(cs, &sqlites)
-
-	store := &schedulesqlite.Store{Service: sqlites}
-	if err := store.Init(ctx); err != nil {
-		return fail(err)
-	}
-
-	operations := schedule.Blank()
-	operations["sunspec_read"] = schedulesunspec.Read
-	operations["sunspec_write"] = schedulesunspec.Write
-	operations["modbus_read"] = schedulemodbus.Read
-	operations["modbus_write"] = schedulemodbus.Write
-	operations["mavlink_read"] = schedulemavlink.Read
-	operations["mavlink_write"] = schedulemavlink.Write
-	scheduleService := &service.S{Store: store, Operations: operations}
-	if err := scheduleService.Dial(ctx); err != nil {
-		return fail(fmt.Errorf("dial schedule service: %w", err))
-	}
-	cs = append(cs, scheduleService)
-
-	h := handler{schedule: scheduleService}
-	mqtts := mqtt.Service{Topic: "schedules", Handler: h.serve}
-	if err := mqtts.Dial(ctx, cfg.MQTT); err != nil {
-		return fail(fmt.Errorf("dial mqtt: %w", err))
-	}
-	cs = append(cs, &mqtts)
-
-	log.Info().Msg("scheduler up")
-
-	// Closed in reverse: requests stop, then the alarms, then the database.
-	return cs.WaitSignal(closeTO)
+	return errors.Join(err, srv.Shutdown(ctx), s.stop(ctx))
 }
